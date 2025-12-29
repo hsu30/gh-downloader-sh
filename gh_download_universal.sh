@@ -9,15 +9,52 @@
 # 3. 若 Aria2失敗，自動降級使用 Curl (相容性高)
 # ==========================================================
 
-# --- ⬇️⬇️⬇️ 請在此處設定您的固定變數 ⬇️⬇️⬇️ ---
+# --- ⬇️⬇️⬇️ 設定讀取邏輯 (優先級: Flags > Env > .env > Script) ⬇️⬇️⬇️ ---
 
-# 您的 Personal Access Token (PAT)，必須具有 'repo' 權限
-# 警告：請勿將帶有此 Token 的腳本上傳到公共儲存庫！
-GITHUB_TOKEN="ghp_YOUR_PERSONAL_ACCESS_TOKEN_HERE"
+# 1. 保存 Shell 環境變數 (避免被 .env 覆蓋)
+SHELL_TOKEN="${GITHUB_TOKEN}"
+SHELL_OWNER="${OWNER}"
 
-# 您的 GitHub 使用者名稱或組織 (Organization) 名稱
-OWNER="YourGitHubUsernameOrOrg"
+# 2. 載入 .env 檔案 (若存在)
+if [[ -f ".env" ]]; then
+    # 靜默載入 .env
+    set -a
+    source .env 2>/dev/null
+    set +a
+fi
 
+# 3. 腳本內部預設變數 (User Config)
+# 若您希望將配置寫死在腳本，請修改此處。留空或保留預設值則會依賴 Env/.env
+SCRIPT_TOKEN="ghp_YOUR_PERSONAL_ACCESS_TOKEN_HERE"
+SCRIPT_OWNER="YourGitHubUsernameOrOrg"
+
+# 4. 變數整合
+# 還原 Shell 變數 (Shell > .env)
+# 只有當 Shell 變數非空時才還原，確保 "export一次行" 生效
+if [[ -n "${SHELL_TOKEN}" ]]; then GITHUB_TOKEN="${SHELL_TOKEN}"; fi
+if [[ -n "${SHELL_OWNER}" ]]; then OWNER="${SHELL_OWNER}"; fi
+
+# 檢查是否需要 fallback 到腳本變數
+# 定義判斷佔位符的邏輯
+is_placeholder() {
+    [[ -z "$1" ]] || [[ "$1" == "ghp_YOUR_PERSONAL_ACCESS_TOKEN_HERE" ]] || [[ "$1" == "YourGitHubUsernameOrOrg" ]]
+}
+
+# 若 GITHUB_TOKEN 無效，嘗試使用 SCRIPT_TOKEN
+if is_placeholder "${GITHUB_TOKEN}"; then
+    if ! is_placeholder "${SCRIPT_TOKEN}"; then
+        GITHUB_TOKEN="${SCRIPT_TOKEN}"
+    fi
+fi
+
+# 若 OWNER 無效，嘗試使用 SCRIPT_OWNER
+if is_placeholder "${OWNER}"; then
+    if ! is_placeholder "${SCRIPT_OWNER}"; then
+        OWNER="${SCRIPT_OWNER}"
+    fi
+fi
+
+# (Flags 將在後續參數解析階段覆蓋上述設定)
 # --- ⬆️⬆️⬆️ 設定結束 ⬆️⬆️⬆️ ---
 
 
@@ -118,17 +155,31 @@ print_help() {
 # --- 執行環境檢查 ---
 check_and_install_dependencies
 
-# --- 基礎變數檢查 ---
-if [[ "${GITHUB_TOKEN}" == "ghp_YOUR_PERSONAL_ACCESS_TOKEN_HERE" ]] || [[ -z "${GITHUB_TOKEN}" ]]; then
-    echo "❌ 錯誤：請先編輯腳本設定有效的 GITHUB_TOKEN"
+
+
+# --- 參數解析 (支援 Flags) ---
+# 支援格式: --token=xxx, --token xxx, -t xxx
+while [[ "$#" -gt 0 ]]; do
+    case "$1" in
+        --token=*) GITHUB_TOKEN="${1#*=}"; shift ;;
+        --token|-t) GITHUB_TOKEN="$2"; shift 2 ;;
+        --owner=*) OWNER="${1#*=}"; shift ;;
+        --owner|-o) OWNER="$2"; shift 2 ;;
+        -*) echo "⚠️ 忽略未知選項: $1"; shift ;; 
+        *) break ;; # 遇到非 Flag 參數，停止解析 (進入 Mode)
+    esac
+done
+
+# --- 驗證設定 (Moved here to support Flags) ---
+if is_placeholder "${GITHUB_TOKEN}"; then
+    echo "❌ 錯誤：未設定 GITHUB_TOKEN (請透過 腳本變數/Env/.env/Flags 設定)"
     exit 1
 fi
-if [[ "${OWNER}" == "YourGitHubUsernameOrOrg" ]] || [[ -z "${OWNER}" ]]; then
-    echo "❌ 錯誤：請先編輯腳本設定正確的 OWNER"
+if is_placeholder "${OWNER}"; then
+    echo "❌ 錯誤：未設定 OWNER (請透過 腳本變數/Env/.env/Flags 設定)"
     exit 1
 fi
 
-# --- 參數解析 ---
 if [[ "$#" -lt 1 ]]; then
     print_help
     exit 0
